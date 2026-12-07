@@ -77,6 +77,27 @@ function _initSchema(db: DatabaseSync): void {
       PRIMARY KEY (plugin_id, key)
     );
 
+    -- ─── Chat de Soulseek (archivo de mensajes de canales) ───────────────────
+    -- slskd no persiste los mensajes de canal: los guarda en memoria (últimos
+    -- 25 por canal) y GET /rooms/joined sale del mismo tracker, así que un
+    -- reinicio se lleva canales e historial. Este archivo es lo que permite ver
+    -- lo escrito entre reinicios y desde cualquier dispositivo. La columna hash
+    -- deduplica lo que ya se archivó.
+    -- (comentario SQL: sin backticks, esta cadena es un template literal de JS)
+    CREATE TABLE IF NOT EXISTS slskd_chat_messages (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      scope      TEXT NOT NULL,               -- 'room'
+      name       TEXT NOT NULL,               -- nombre del canal
+      timestamp  TEXT NOT NULL,               -- ISO 8601 tal como lo manda slskd
+      username   TEXT,
+      message    TEXT NOT NULL,
+      self       INTEGER,                     -- 1/0 si el autor es esta cuenta
+      hash       TEXT NOT NULL UNIQUE,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_slskd_chat_scope
+      ON slskd_chat_messages(scope, name, timestamp);
+
     -- ─── File shares (QR / link delivery) ───────────────────────────────────
     CREATE TABLE IF NOT EXISTS shares (
       id         TEXT PRIMARY KEY,            -- 10 chars, used to list/revoke

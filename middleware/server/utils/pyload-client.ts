@@ -98,6 +98,12 @@ export class PyLoadClient {
   private csrfToken: string | null = null;
   private hasSessionAuth = false;
   private authMode: "basic" | "apikey" = "basic";
+  /** pyLoad 0.5 ya no expone /json/generate_apikey: no reintentarlo en cada request. */
+  private apikeyUnavailable = false;
+  /** Login/API-key en curso, compartido por las peticiones concurrentes. */
+  private authInFlight: Promise<boolean> | null = null;
+  /** Re-autenticación en curso (tras un rechazo de credenciales). */
+  private reauthInFlight: Promise<boolean> | null = null;
 
   constructor(config: PyLoadConfig) {
     this.baseUrl = config.url.replace(/\/$/, "");
@@ -209,8 +215,18 @@ export class PyLoadClient {
       .join("; ");
   }
 
+  /**
+   * pyLoad nombra la cookie de sesión `pyload_session_<puerto>` (Flask-Session),
+   * no `session`: comprobar el literal `session=` daba siempre falso y el
+   * cliente volvía a hacer login en CADA petición (y se saltaba el refresco del
+   * token CSRF del dashboard, con POST que fallaban con "CSRF token is invalid").
+   */
+  private hasSessionCookie(): boolean {
+    return /(?:^|;\s*)[^=;\s]*session[^=;\s]*=/i.test(this.cookieHeader);
+  }
+
   private async ensureSessionCookie(): Promise<boolean> {
-    if (this.hasSessionAuth && this.cookieHeader.includes("session="))
+    if (this.hasSessionAuth && this.hasSessionCookie())
       return true;
 
     // Fetch login page first to get a valid CSRF token and initial session cookie.
@@ -249,8 +265,7 @@ export class PyLoadClient {
 
     // Successful login generally redirects to dashboard and sets session cookie.
     const ok =
-      [200, 302, 303].includes(res.status) &&
-      this.cookieHeader.includes("session=");
+      [200, 302, 303].includes(res.status) && this.hasSessionCookie();
     this.hasSessionAuth = ok;
 
     if (ok) {
@@ -277,11 +292,36 @@ export class PyLoadClient {
     return ok;
   }
 
+  /**
+   * Autenticación serializada.
+   *
+   * Las rutas de estado lanzan varias llamadas en paralelo (`Promise.all`); sin
+   * esto, un cliente recién creado dispara N logins simultáneos que comparten
+   * cookie/CSRF y algunas peticiones salen sin credencial válida ("Invalid API
+   * credentials" justo en el primer poll tras arrancar).
+   */
+  private async ensureAuth(): Promise<boolean> {
+    if (this.authMode === "apikey" && this.apiKey) return true;
+
+    if (!this.authInFlight) {
+      this.authInFlight = (async () => {
+        const hasApiKey = await this.ensureApiKey().catch(() => false);
+        if (hasApiKey) return true;
+        return this.ensureSessionCookie().catch(() => false);
+      })().finally(() => {
+        this.authInFlight = null;
+      });
+    }
+
+    return this.authInFlight;
+  }
+
   private async ensureApiKey(): Promise<boolean> {
     if (this.apiKey) {
       this.authMode = "apikey";
       return true;
     }
+    if (this.apikeyUnavailable) return false;
 
     const hasSession = await this.ensureSessionCookie();
     if (!hasSession) return false;
@@ -304,6 +344,8 @@ export class PyLoadClient {
 
     this.updateCookies(res);
 
+    // 404 → este pyLoad (0.5+) no tiene el endpoint legacy; no volver a probar.
+    if (res.status === 404) this.apikeyUnavailable = true;
     if (!res.ok) return false;
 
     let json: any = null;
@@ -329,19 +371,30 @@ export class PyLoadClient {
    * even if API key creation is not permitted for this user.
    */
   private async ensureCompatibleAuth(): Promise<boolean> {
-    // If the previous auth method was rejected, reset state and rebuild.
-    this.apiKey = null;
-    this.csrfToken = null;
-    this.cookieHeader = "";
-    this.authMode = "basic";
-    this.hasSessionAuth = false;
+    // Serializado: las rutas de estado lanzan varias peticiones en paralelo y,
+    // sin esto, cada una reiniciaba la cookie/CSRF de las demás.
+    if (!this.reauthInFlight) {
+      this.reauthInFlight = (async () => {
+        // If the previous auth method was rejected, reset state and rebuild.
+        this.apiKey = null;
+        this.csrfToken = null;
+        this.cookieHeader = "";
+        this.authMode = "basic";
+        this.hasSessionAuth = false;
+        this.apikeyUnavailable = false;
 
-    const hasSession = await this.ensureSessionCookie();
-    if (!hasSession) return false;
+        const hasSession = await this.ensureSessionCookie();
+        if (!hasSession) return false;
 
-    // Best-effort: keep working with session auth if key generation is denied.
-    await this.ensureApiKey().catch(() => false);
-    return true;
+        // Best-effort: keep working with session auth if key generation is denied.
+        await this.ensureApiKey().catch(() => false);
+        return true;
+      })().finally(() => {
+        this.reauthInFlight = null;
+      });
+    }
+
+    return this.reauthInFlight;
   }
 
   private async refreshSessionCsrf(): Promise<boolean> {
@@ -492,6 +545,8 @@ export class PyLoadClient {
     command: string,
     params?: Record<string, string>,
   ): Promise<T> {
+    if (this.authMode !== "apikey") await this.ensureAuth();
+
     let lastStatus = 0;
     let lastStatusText = "";
     let lastBody: any = null;
@@ -563,12 +618,7 @@ export class PyLoadClient {
   ): Promise<T> {
     // pyLoad expects form-encoded data where each value is JSON-encoded.
     // Prefer API key auth for REST endpoints; fall back to session+CSRF when needed.
-    if (this.authMode !== "apikey") {
-      const hasApiKey = await this.ensureApiKey().catch(() => false);
-      if (!hasApiKey) {
-        await this.ensureSessionCookie().catch(() => false);
-      }
-    }
+    if (this.authMode !== "apikey") await this.ensureAuth();
 
     let lastStatus = 0;
     let lastStatusText = "";
@@ -688,12 +738,7 @@ export class PyLoadClient {
     command: string,
     data: Record<string, unknown> = {},
   ): Promise<T> {
-    if (this.authMode !== "apikey") {
-      const hasApiKey = await this.ensureApiKey().catch(() => false);
-      if (!hasApiKey) {
-        await this.ensureSessionCookie().catch(() => false);
-      }
-    }
+    if (this.authMode !== "apikey") await this.ensureAuth();
 
     let lastStatus = 0;
     let lastStatusText = "";

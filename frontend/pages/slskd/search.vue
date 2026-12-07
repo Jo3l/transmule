@@ -56,15 +56,16 @@
         </div>
 
         <SearchResultsTable
-          :data="searchResults[se.id] ?? []"
+          :data="pagedResultsFor(se.id)"
           :columns="columns"
           :loading="loadingSearchResults[se.id] ?? false"
           :total="(searchResults[se.id] ?? []).length"
-          :page-size="50"
-          :page="searchPage[se.id] ?? 1"
+          :page-size="PAGE_SIZE"
+          :page="pageFor(se.id)"
           empty-text=" "
           row-key="id"
           @update:page="searchPage[se.id] = $event"
+          @sort="onSort"
         >
           <template #cell-free="{ row }">
             <span
@@ -190,14 +191,55 @@ const searchPanes = computed(() =>
 
 const columns = computed(() => [
   { key: "free", label: "", width: 35, align: "center" as const },
-  { key: "username", label: t("slskd.search.columns.username"), width: 80, minWidth: 80 },
-  { key: "speed", label: t("slskd.search.columns.speed"), width: 70, align: "right" as const },
-  { key: "folder", label: t("slskd.search.columns.folder"), width: 270 },
-  { prop: "filename", label: t("slskd.search.columns.filename"), width: 300 },
-  { prop: "size", label: t("slskd.search.columns.size"), width: 85, align: "right" as const },
+  { key: "username", label: t("slskd.search.columns.username"), width: 80, minWidth: 80, sortable: true },
+  { key: "speed", sortProp: "uploadSpeed", label: t("slskd.search.columns.speed"), width: 70, align: "right" as const, sortable: true },
+  { key: "folder", label: t("slskd.search.columns.folder"), width: 270, sortable: true },
+  { prop: "filename", label: t("slskd.search.columns.filename"), width: 300, sortable: true },
+  { prop: "size", label: t("slskd.search.columns.size"), width: 85, align: "right" as const, sortable: true },
   { key: "attributes", label: t("slskd.search.columns.attributes"), width: 180, align: "right" as const },
   { key: "actions", label: "", width: 50, align: "center" as const },
 ]);
+
+// ── Sorting + pagination ────────────────────────────────────────────────────
+
+const PAGE_SIZE = 50;
+const sortField = ref("");
+const sortDir = ref<"asc" | "desc">("asc");
+
+function onSort(field: string, dir: "asc" | "desc") {
+  sortField.value = field;
+  sortDir.value = dir;
+}
+
+/** Full result list for a search, sorted (before pagination). */
+function sortedResultsFor(id: string): SlskdResponse[] {
+  const data = searchResults.value[id] ?? [];
+  if (!sortField.value || !data.length) return data;
+  const dir = sortDir.value === "asc" ? 1 : -1;
+  const p = sortField.value;
+  return [...data].sort((a: any, b: any) => {
+    const va = a[p];
+    const vb = b[p];
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    if (typeof va === "number" && typeof vb === "number") return (va - vb) * dir;
+    return String(va).localeCompare(String(vb)) * dir;
+  });
+}
+
+/** Current page for a search, clamped to the number of pages available. */
+function pageFor(id: string): number {
+  const total = (searchResults.value[id] ?? []).length;
+  const maxPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  return Math.min(Math.max(1, searchPage.value[id] ?? 1), maxPage);
+}
+
+/** The slice of results rendered for the current page of a search. */
+function pagedResultsFor(id: string): SlskdResponse[] {
+  const start = (pageFor(id) - 1) * PAGE_SIZE;
+  return sortedResultsFor(id).slice(start, start + PAGE_SIZE);
+}
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -565,19 +607,11 @@ const ctxHandler = (e: Event) => {
   const rowIdx = Array.from(tr.parentElement!.children).indexOf(tr);
   if (rowIdx == null || rowIdx < 0) return;
 
-  const pageSize = 50;
   const activeTabName = activeSearchTab.value;
-  let activeResults: any[];
-  if (activeTabName && activeTabName.startsWith("srch-")) {
-    const searchId = activeTabName.slice(5);
-    activeResults = searchResults.value[searchId] ?? [];
-  } else {
-    return;
-  }
-  const page = searchPage.value[activeTabName?.slice(5)] ?? 1;
-  const actualIdx = (page - 1) * pageSize + rowIdx;
-  if (actualIdx >= activeResults.length) return;
-  const row = activeResults[actualIdx];
+  if (!activeTabName || !activeTabName.startsWith("srch-")) return;
+  const searchId = activeTabName.slice(5);
+  // Rows are rendered from the current (sorted + paginated) page slice
+  const row = pagedResultsFor(searchId)[rowIdx];
   if (!row) return;
 
   const cell = (e.target as HTMLElement).closest("td");

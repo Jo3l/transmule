@@ -365,7 +365,28 @@ export class SlskdClient {
       }
 
       if (changed) {
-        const ok = await this._writeYaml(next);
+        let ok = await this._writeYaml(next);
+
+        if (!ok) {
+          // slskd 0.25.x no tiene `transfers.download.destination`: su validador
+          // rechaza el YAML ENTERO, así que tampoco se aplicaban credenciales,
+          // shares ni rooms (todo quedaba en un "failed" en el log). Se reintenta
+          // sin ese bloque para que el resto sí llegue.
+          let fallback = yaml;
+          for (const t of transforms) {
+            if (t.label === "download destination") continue;
+            fallback = t.fn(fallback);
+          }
+          if (fallback !== yaml && fallback !== next) {
+            ok = await this._writeYaml(fallback);
+            if (ok) {
+              console.warn(
+                "[slskd] connect: 'download destination' omitido (esa opción no existe en esta versión de slskd)",
+              );
+            }
+          }
+        }
+
         console.log(`[slskd] connect: PUT /options/yaml → ${ok ? 200 : "failed"}`);
         if (ok) {
           const scanRes = await this.fetch("/shares", { method: "PUT" });
@@ -725,6 +746,13 @@ export class SlskdClient {
     const res = await this.fetch("/options/yaml", {
       method: "PUT", body: JSON.stringify(yaml), timeout: 10_000,
     });
+    if (res.status !== 200) {
+      // slskd valida el YAML: sin el motivo en el log, un fallo de config se
+      // queda en un "failed" opaco (p. ej. primera ejecución sin credenciales).
+      console.warn(
+        `[slskd] PUT /options/yaml → ${res.status}: ${String(res.body ?? "").slice(0, 300)}`,
+      );
+    }
     return res.status === 200;
   }
 
