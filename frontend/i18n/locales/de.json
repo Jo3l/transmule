@@ -150,6 +150,7 @@
       "complete": "Abgeschlossen",
       "waitingQueued": "Wartend / In Warteschlange",
       "verifying": "Überprüft",
+      "failed": "Fehlgeschlagen",
       "rejected": "Abgelehnt"
     },
     "sortOptions": {
@@ -346,7 +347,8 @@
       "fileName": "Datei",
       "noValidFiles": "Keine gültigen Dateien zum Abbrechen",
       "actionError": "Einige Übertragungen konnten nicht verarbeitet werden",
-      "cancelledN": "{n} Dateien abgebrochen"
+      "cancelledN": "{n} Dateien abgebrochen",
+      "retriedN": "{n} Dateien erneut in die Warteschlange gestellt"
     }
   },
   "search": {

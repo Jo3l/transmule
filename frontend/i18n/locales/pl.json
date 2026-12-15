@@ -150,6 +150,7 @@
       "complete": "Ukończone",
       "waitingQueued": "Oczekujące / W kolejce",
       "verifying": "Weryfikacja",
+      "failed": "Niepowodzenie",
       "rejected": "Odrzucone"
     },
     "sortOptions": {
@@ -346,7 +347,8 @@
       "fileName": "Plik",
       "noValidFiles": "Brak prawidłowych plików do anulowania",
       "actionError": "Niektóre transfery nie mogły zostać przetworzone",
-      "cancelledN": "Anulowano {n} plików"
+      "cancelledN": "Anulowano {n} plików",
+      "retriedN": "Ponownie zakolejkowano {n} plików"
     }
   },
   "search": {

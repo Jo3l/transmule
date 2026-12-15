@@ -32,6 +32,7 @@ import { movePath } from "./transfer-engine";
 import { enqueueTransferJob, isPathInActiveTransfer, getTransferJob } from "./transfer-queue";
 import { useTransmissionClient } from "./transmission-client";
 import { useSlskdClient } from "./slskd-client";
+import { isSlskdSucceeded } from "./slskd-state";
 import { useAmuleClient } from "./amule-client";
 import { refreshPlexLibraries } from "~/services/plex";
 import {
@@ -183,7 +184,7 @@ async function locateSlskd(grab: PostProcessGrab): Promise<LocatedFile | null> {
     for (const dirEntry of userGrp.directories ?? []) {
       for (const file of dirEntry.files ?? []) {
         const state = String(file.state ?? "");
-        if (!state.includes("Completed")) continue;
+        if (!isSlskdSucceeded(state)) continue;
         const remoteName = String(file.filename ?? "");
         const base = basename(remoteName.replace(/\\/g, "/"));
         if (norm(base) !== target && norm(base) !== norm(wantBase)) continue;

@@ -151,6 +151,7 @@
       "complete": "Completo",
       "waitingQueued": "En espera / En cola",
       "verifying": "Verificando",
+      "failed": "Fallido",
       "rejected": "Rechazado"
     },
     "sortOptions": {
@@ -347,7 +348,23 @@
       "fileName": "Archivo",
       "noValidFiles": "No hay archivos válidos para cancelar",
       "actionError": "Algunas transferencias no se pudieron procesar",
-      "cancelledN": "{n} archivos cancelados"
+      "cancelledN": "{n} archivos cancelados",
+      "retriedN": "{n} archivos reencolados",
+      "reason": "Motivo",
+      "peerLimitNote": "En espera: el peer limita su cola (ratio/megabytes); se reintentará automáticamente cuando tenga hueco.",
+      "stateSucceeded": "Completado",
+      "stateWaitingPeerLimit": "En espera (límite del peer)",
+      "stateRejected": "Rechazado",
+      "stateCancelled": "Cancelado",
+      "stateTimedOut": "Tiempo agotado",
+      "stateErrored": "Error",
+      "stateAborted": "Abortado",
+      "stateDownloading": "Descargando",
+      "stateQueued": "En cola",
+      "statusComplete": "Completado",
+      "statusFailed": "Fallido",
+      "statusDownloading": "Descargando",
+      "statusWaiting": "En espera"
     }
   },
   "search": {

@@ -80,14 +80,21 @@ export interface SlskdFileItem {
 }
 
 export interface SlskdTransfer {
-  id: number;
+  id: string | number;
   filename: string;
   username: string;
   size: number | null;
   bytesTransferred: number | null;
+  bytesRemaining: number | null;
+  startTime: string | null;
+  endTime: string | null;
   state: string;
-  startedAt: string | null;
-  endedAt: string | null;
+  exception?: string | null;
+  direction: string;
+  priority: number;
+  duration: number | null;
+  averageSpeed: number | null;
+  offset: number;
 }
 
 // ─── Client singleton ─────────────────────────────────────────────────────────
@@ -610,6 +617,7 @@ export class SlskdClient {
             startTime: file.startedAt ?? null,
             endTime: file.endedAt ?? null,
             state: file.state ?? "Unknown",
+            exception: file.exception ?? null,
             direction: file.direction ?? direction,
             priority: file.priority ?? 0,
             duration: file.elapsedTime ?? null,

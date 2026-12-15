@@ -151,6 +151,7 @@
       "complete": "Complete",
       "waitingQueued": "Waiting / Queued",
       "verifying": "Verifying",
+      "failed": "Failed",
       "rejected": "Rejected"
     },
     "sortOptions": {
@@ -347,7 +348,23 @@
       "fileName": "File",
       "noValidFiles": "No valid files to cancel",
       "actionError": "Some transfers could not be processed",
-      "cancelledN": "{n} files cancelled"
+      "cancelledN": "{n} files cancelled",
+      "retriedN": "{n} files re-queued",
+      "reason": "Reason",
+      "peerLimitNote": "Waiting: the peer limits its queue (ratio/megabytes); it will be retried automatically when a slot frees up.",
+      "stateSucceeded": "Completed",
+      "stateWaitingPeerLimit": "Waiting (peer queue limit)",
+      "stateRejected": "Rejected",
+      "stateCancelled": "Cancelled",
+      "stateTimedOut": "Timed out",
+      "stateErrored": "Errored",
+      "stateAborted": "Aborted",
+      "stateDownloading": "Downloading",
+      "stateQueued": "Queued",
+      "statusComplete": "Completed",
+      "statusFailed": "Failed",
+      "statusDownloading": "Downloading",
+      "statusWaiting": "Waiting"
     }
   },
   "search": {

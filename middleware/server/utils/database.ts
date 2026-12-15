@@ -98,6 +98,23 @@ function _initSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_slskd_chat_scope
       ON slskd_chat_messages(scope, name, timestamp);
 
+    -- ─── Reintentos acotados de descargas slskd fallidas ──────────────────────
+    -- slskd no reintenta los estados terminales fallidos (p.ej. Completed,
+    -- Rejected): son finales para slskd. Este contador limita los reintentos
+    -- automáticos de TransMule a MAX_ATTEMPTS con backoff creciente.
+    CREATE TABLE IF NOT EXISTS slskd_retry_attempts (
+      key             TEXT PRIMARY KEY,       -- username + nueva linea + filename
+      username        TEXT NOT NULL,
+      filename        TEXT NOT NULL,
+      size            INTEGER,
+      attempts        INTEGER NOT NULL DEFAULT 0,
+      last_state      TEXT,
+      last_exception  TEXT,
+      last_attempt_at TEXT,
+      next_attempt_at TEXT,
+      created_at      TEXT DEFAULT (datetime('now'))
+    );
+
     -- ─── File shares (QR / link delivery) ───────────────────────────────────
     CREATE TABLE IF NOT EXISTS shares (
       id         TEXT PRIMARY KEY,            -- 10 chars, used to list/revoke

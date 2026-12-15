@@ -752,6 +752,7 @@ export type PlannerGrabLogEvent =
   | "queued"
   | "dispatched"
   | "dispatch_failed"
+  | "download_failed"
   | "requeued"
   | "completed"
   | "gave_up"

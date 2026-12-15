@@ -202,8 +202,8 @@
                         : $t("pyload.destCollector")
               }}</STag
             >
-            <STag v-else-if="row._type === 'slskd'" size="sm" :variant="row.status === 'Rejected' ? 'danger' : row.status === 'Complete' ? 'success' : row.status === 'Downloading' ? 'info' : 'default'">{{
-              row.status
+            <STag v-else-if="row._type === 'slskd'" size="sm" :variant="slskdStatusVariant(row.status)" :title="row._peerLimited > 0 ? $t('downloads.slskd.peerLimitNote') : row._exceptions?.join(' · ')">{{
+              slskdStatusLabel(row.status)
             }}</STag>
             <span
               class="mdi card-chevron"
@@ -247,7 +247,7 @@
             <SProgress
               v-else-if="row._type === 'slskd'"
               :percentage="row.progress || 0"
-              :color="row.status === 'Downloading' ? 'var(--s-info)' : row.status === 'Complete' ? 'var(--s-success)' : row.status === 'Rejected' ? 'var(--s-danger)' : 'var(--s-text-muted)'"
+              :color="slskdProgressColor(row.status)"
               :height="10"
             />
             <div class="card-progress-label">
@@ -316,6 +316,16 @@
                 <SButton variant="success" size="sm" @click="doCardAction(row, 'start')" icon="mdi-play" />
                 <SButton variant="warning" size="sm" @click="doCardAction(row, 'stop')" icon="mdi-pause" />
                 <SButton variant="danger" size="sm" @click="doCardAction(row, 'remove_data')" icon="mdi-delete" />
+              </template>
+              <template v-else-if="row._type === 'slskd'">
+                <SButton
+                  v-if="row._files?.some((f: any) => f._failedFlag)"
+                  variant="success"
+                  size="sm"
+                  @click="doCardAction(row, 'retry')"
+                  icon="mdi-refresh"
+                />
+                <SButton variant="danger" size="sm" @click="doCardAction(row, 'cancel')" icon="mdi-close-circle" />
               </template>
               <template v-else>
                 <SButton variant="success" size="sm" @click="doCardAction(row, 'restart')" icon="mdi-play" />
@@ -535,7 +545,7 @@
           <SProgress
             v-else-if="row._type === 'slskd'"
             :percentage="row.progress || 0"
-            :color="row.status === 'Downloading' ? 'var(--s-info)' : row.status === 'Complete' ? 'var(--s-success)' : row.status === 'Rejected' ? 'var(--s-danger)' : 'var(--s-text-muted)'"
+            :color="slskdProgressColor(row.status)"
             :height="12"
           />
         </template>
@@ -592,7 +602,7 @@
                       : $t("pyload.destCollector")
             }}</STag
           >
-          <STag v-else-if="row._type === 'slskd'" size="sm" :variant="row.status === 'Downloading' ? 'info' : row.status === 'Complete' ? 'success' : row.status === 'Rejected' ? 'danger' : row.status === 'Waiting' ? 'default' : 'default'">{{ row.status }}</STag>
+          <STag v-else-if="row._type === 'slskd'" size="sm" :variant="slskdStatusVariant(row.status)" :title="row._peerLimited > 0 ? $t('downloads.slskd.peerLimitNote') : row._exceptions?.join(' · ')">{{ slskdStatusLabel(row.status) }}</STag>
         </template>
 
         <!-- ═══ EXPAND SLOT ═══ -->
@@ -687,6 +697,15 @@
                           <span class="kv-label">Folder</span>
                           <span class="kv-value is-size-7">{{ row.folder || row.remoteFilename || "" }}</span>
                         </div>
+                        <div class="kv-row" v-if="row._exceptions?.length">
+                          <span class="kv-label">{{ $t("downloads.slskd.reason") }}</span>
+                          <span class="kv-value is-size-7">
+                            {{ row._exceptions.join(" · ") }}
+                            <template v-if="row._peerLimited > 0">
+                              — {{ $t("downloads.slskd.peerLimitNote") }}
+                            </template>
+                          </span>
+                        </div>
                       </template>
                       <!-- Torrent-specific fields -->
                       <template v-if="row._type === 'torrent'">
@@ -734,7 +753,7 @@
                                 ? $t("pyload.destQueue")
                                 : $t("pyload.destCollector")
                               : row._type === "slskd"
-                                ? row.status
+                                ? slskdStatusLabel(row.status)
                                 : row.statusLabel
                         }}</span>
                       </div>
@@ -907,8 +926,9 @@
                     <template #cell-state="{ row: fr }">
                       <STag
                         size="sm"
-                        :variant="fr.state?.includes('Rejected') || fr.state?.includes('Cancelled') ? 'danger' : fr.state?.includes('Completed') ? 'success' : fr.state?.includes('InProgress') || fr.state?.includes('Transferring') ? 'info' : 'default'"
-                      >{{ fr.state }}</STag>
+                        :variant="fr._peerLimited ? 'warning' : fr._failedFlag ? 'danger' : fr._succeeded ? 'success' : fr.state?.includes('InProgress') || fr.state?.includes('Transferring') ? 'info' : 'default'"
+                        :title="fr.exception || fr.state"
+                      >{{ slskdFileStateLabel(fr) }}</STag>
                     </template>
                   </STable>
                 </div>
@@ -1873,7 +1893,7 @@ const statusOptions = computed(() => [
   { label: t("downloads.statusFilter.seeding"), value: "Seeding" },
   { label: t("downloads.statusFilter.complete"), value: "Complete" },
   { label: t("downloads.statusFilter.waitingQueued"), value: "Waiting" },
-  { label: t("downloads.statusFilter.rejected", "Rechazado"), value: "Rejected" },
+  { label: t("downloads.statusFilter.failed", "Fallido"), value: "Failed" },
   { label: t("downloads.statusFilter.verifying"), value: "Verifying" },
 ]);
 const sortOptions = computed(() => [
@@ -2043,6 +2063,7 @@ async function doSlskdAction(action: 'retry' | 'cancel') {
   const totalFileCount = selectedGroups.reduce(
     (s: number, g: any) => s + (g._files?.length ?? 0), 0,
   );
+  let retried = 0;
   try {
     if (action === 'cancel') {
       // Single unified call — the middleware fans out the per-file slskd
@@ -2059,36 +2080,28 @@ async function doSlskdAction(action: 'retry' | 'cancel') {
         },
       }).catch(() => { hadError = true; });
     } else if (action === 'retry') {
-      // Cancel groups server-side, then re-enqueue the full file list.
-      await apiFetch('/api/downloads/cancel', {
+      // Server-side: removes only the failed transfers and re-enqueues only
+      // those files (succeeded files in the same group are left untouched).
+      const res: any = await apiFetch('/api/slskd/transfers/retry', {
         method: 'POST',
         body: {
-          slskd: {
-            groups: selectedGroups.map((g: any) => ({
-              username: g.username,
-              directory: g.folder,
-            })),
-          },
+          groups: selectedGroups.map((g: any) => ({
+            username: g.username,
+            directory: g.folder,
+          })),
         },
       }).catch(() => { hadError = true; });
-      const allValidFiles = selectedGroups.flatMap((g: any) =>
-        (g._files ?? []).filter((f: any) => f.username && f.fullFilename),
-      );
-      const byUser = new Map<string, { filename: string; size: number }[]>();
-      for (const f of allValidFiles) {
-        if (!byUser.has(f.username)) byUser.set(f.username, []);
-        byUser.get(f.username)!.push({ filename: f.fullFilename, size: f.size });
-      }
-      for (const [uname, files] of byUser) {
-        await apiFetch('/api/slskd/transfers', {
-          method: 'POST',
-          body: { username: uname, files },
-        }).catch(() => { hadError = true; });
-      }
+      retried = Number(res?.enqueued ?? 0);
+      if (res && res.success === false) hadError = true;
     }
   } catch { hadError = true; }
   if (hadError) {
     addToast(t('downloads.slskd.actionError', 'Some transfers could not be processed'), 'warning');
+  } else if (action === 'retry') {
+    addToast(
+      t('downloads.slskd.retriedN', '{n} files re-queued').replace('{n}', String(retried)),
+      'success',
+    );
   } else {
     addToast(t('downloads.slskd.cancelledN', '{n} files cancelled').replace('{n}', String(totalFileCount)), 'success');
   }
@@ -2262,6 +2275,73 @@ function torrentStatusType(status: number): TagVariant {
   return "info";
 }
 
+// ── Status helpers (slskd) ────────────────────────────────────────────
+// slskd serializes TransferStates flags as comma-separated text. `Completed`
+// only means terminal; `Completed, Succeeded` is the only success combination.
+const SLSKD_FAILURE_FLAGS = ["Rejected", "Cancelled", "TimedOut", "Errored", "Aborted"];
+function slskdStateSucceeded(state?: string): boolean {
+  const s = state || "";
+  return s.includes("Succeeded") || s === "Completed";
+}
+function slskdStateFailure(state?: string): string | null {
+  if (slskdStateSucceeded(state)) return null;
+  for (const flag of SLSKD_FAILURE_FLAGS) {
+    if (state?.includes(flag)) return flag;
+  }
+  return null;
+}
+/** Rechazo por cola/ratio del peer ("Too many megabytes" / "Too many files"). */
+function slskdPeerQueueLimit(exception?: string): boolean {
+  const e = exception || "";
+  if (!e) return false;
+  if (/too many (files|megabytes) this (week|day)|too many failures today/i.test(e)) {
+    return false;
+  }
+  return /too many (files|megabytes)/i.test(e);
+}
+function slskdStatusVariant(status: string): TagVariant {
+  if (status === "Complete") return "success";
+  if (status === "Downloading") return "info";
+  if (status === "Failed") return "danger";
+  if (status === "Waiting") return "warning";
+  return "default";
+}
+function slskdProgressColor(status: string): string {
+  if (status === "Downloading") return "var(--s-info)";
+  if (status === "Complete") return "var(--s-success)";
+  if (status === "Failed") return "var(--s-danger)";
+  if (status === "Waiting") return "var(--s-warning)";
+  return "var(--s-text-muted)";
+}
+function slskdStatusLabel(status: string): string {
+  switch (status) {
+    case "Complete":
+      return t("downloads.slskd.statusComplete", "Completed");
+    case "Failed":
+      return t("downloads.slskd.statusFailed", "Failed");
+    case "Downloading":
+      return t("downloads.slskd.statusDownloading", "Downloading");
+    case "Waiting":
+      return t("downloads.slskd.statusWaiting", "Waiting");
+    default:
+      return status;
+  }
+}
+function slskdFileStateLabel(f: any): string {
+  if (f._succeeded) return t("downloads.slskd.stateSucceeded", "Completed");
+  if (f._peerLimited) return t("downloads.slskd.stateWaitingPeerLimit", "Waiting (peer queue limit)");
+  if (f._failedFlag === "Rejected") return t("downloads.slskd.stateRejected", "Rejected");
+  if (f._failedFlag === "Cancelled") return t("downloads.slskd.stateCancelled", "Cancelled");
+  if (f._failedFlag === "TimedOut") return t("downloads.slskd.stateTimedOut", "Timed out");
+  if (f._failedFlag === "Errored") return t("downloads.slskd.stateErrored", "Errored");
+  if (f._failedFlag === "Aborted") return t("downloads.slskd.stateAborted", "Aborted");
+  if (f.state?.includes("InProgress") || f.state?.includes("Transferring")) {
+    return t("downloads.slskd.stateDownloading", "Downloading");
+  }
+  if (f.state?.includes("Queued")) return t("downloads.slskd.stateQueued", "Queued");
+  return f.state || "Unknown";
+}
+
 // ── Unified filter ────────────────────────────────────────────────────
 function matchesFilter(row: any): boolean {
   if (filterSource.value && row._type !== filterSource.value) return false;
@@ -2296,8 +2376,8 @@ function matchesFilter(row: any): boolean {
         return row.status === "Downloading";
       case "Complete":
         return row.status === "Complete";
-      case "Rejected":
-        return row.status === "Rejected";
+      case "Failed":
+        return row.status === "Failed";
       case "Waiting":
         return row.status === "Waiting";
       default:
@@ -2508,8 +2588,17 @@ async function refreshSlskd(payload?: any) {
       return files.map((f: any, idx: number) => {
         const sz = f.size || 0;
         const done = f.bytesTransferred || 0;
-        const complete = f.state?.includes("Completed");
-        const pct = complete ? 100 : (sz > 0 ? Math.min(100, (done / sz) * 100) : 0);
+        const state = f.state || "Unknown";
+        // slskd's `Completed` is only the terminal flag: success is
+        // `Completed, Succeeded`. `Completed, Rejected/Cancelled/TimedOut/...`
+        // are failures and must never render as 100% / completed.
+        const succeeded = slskdStateSucceeded(state);
+        const failedFlag = slskdStateFailure(state);
+        const exception = f.exception || "";
+        // Un rechazo por límite de cola/ratio del peer no es un fallo final:
+        // es una espera hasta que el peer tenga hueco.
+        const peerLimited = failedFlag === "Rejected" && slskdPeerQueueLimit(exception);
+        const pct = succeeded ? 100 : (sz > 0 ? Math.min(100, (done / sz) * 100) : 0);
         const short = (() => {
           const fn = f.filename || "";
           const parts = fn.replace(/\\/g, "/").split("/");
@@ -2526,7 +2615,11 @@ async function refreshSlskd(payload?: any) {
           progress: pct,
           speed_fmt: formatSpeed(f.averageSpeed || 0),
           _speedBytes: f.averageSpeed || 0,
-          state: f.state || "Unknown",
+          state,
+          exception,
+          _succeeded: succeeded,
+          _failedFlag: failedFlag,
+          _peerLimited: peerLimited,
           startTime: f.startedAt ? new Date(f.startedAt).getTime() : null,
           endTime: f.endedAt ? new Date(f.endedAt).getTime() : null,
           username: f.username || username,
@@ -2538,26 +2631,29 @@ async function refreshSlskd(payload?: any) {
     function makeGroup(fileItems: any[], folderName: string, username: string): any {
       const totalSz = fileItems.reduce((s, f) => s + (f.size || 0), 0);
       const totalDone = fileItems.reduce((s, f) => s + (f.bytesDone || 0), 0);
-      // "Completed, Cancelled" and "Completed, Rejected" are NOT successful
-      const completed = fileItems.filter((f) =>
-        f.state?.includes("Completed") &&
-        !f.state?.includes("Rejected") &&
-        !f.state?.includes("Cancelled"),
-      ).length;
-      const rejected = fileItems.filter((f) => f.state?.includes("Rejected")).length;
-      const cancelled = fileItems.filter((f) =>
-        f.state?.includes("Cancelled") && !f.state?.includes("Completed"),
-      ).length;
-      const cancelledOrRejected = rejected + cancelled;
+      const completed = fileItems.filter((f) => f._succeeded).length;
+      const failedItems = fileItems.filter((f) => !!f._failedFlag);
+      const cancelled = failedItems.filter((f) => f._failedFlag === "Cancelled").length;
+      const peerLimited = failedItems.filter((f) => f._peerLimited).length;
+      const hardFailed = failedItems.length - peerLimited;
+      const cancelledOrRejected = failedItems.length;
+      const exceptions = [
+        ...new Set(failedItems.map((f) => f.exception).filter(Boolean)),
+      ];
       // slskd may report state "Queued" even when data is flowing; also check
-      // bytesTransferred and averageSpeed as reliable signs of active transfer
+      // bytesTransferred and averageSpeed as reliable signs of active transfer.
+      // Terminal transfers (succeeded or failed) never count as downloading.
       const downloading = fileItems.filter((f) =>
-        f.state?.includes("InProgress") ||
-        f.state?.includes("Transferring") ||
-        (f.bytesDone > 0 && f.progress < 100) ||
-        f._speedBytes > 0,
+        !f._succeeded &&
+        !f._failedFlag &&
+        (f.state?.includes("InProgress") ||
+          f.state?.includes("Transferring") ||
+          (f.bytesDone > 0 && f.progress < 100) ||
+          f._speedBytes > 0),
       ).length;
       const waiting = fileItems.filter((f) =>
+        !f._succeeded &&
+        !f._failedFlag &&
         f.state?.includes("Queued") &&
         !f.state?.includes("Transferring") &&
         !f.state?.includes("InProgress") &&
@@ -2565,12 +2661,17 @@ async function refreshSlskd(payload?: any) {
         f._speedBytes === 0,
       ).length;
       const allDone = (completed + cancelledOrRejected) === fileItems.length && fileItems.length > 0;
-      const allBad = cancelledOrRejected > 0 && cancelledOrRejected === fileItems.length;
+      // Only a fully cancelled group auto-hides (user-initiated cancel);
+      // rejected/failed downloads stay visible so they can be retried.
+      const allCancelled = cancelled > 0 && cancelled === fileItems.length;
 
       let status: string;
-      if (allBad) status = "Rejected";
-      else if (allDone) status = "Complete";
-      else if (downloading > 0) status = "Downloading";
+      if (allDone) {
+        if (completed === fileItems.length) status = "Complete";
+        // Todo lo que falta es cola/ratio del peer: está en espera, no fallido.
+        else if (hardFailed === 0 && peerLimited > 0) status = "Waiting";
+        else status = "Failed";
+      } else if (downloading > 0) status = "Downloading";
       else if (waiting > 0) status = "Waiting";
       else status = fileItems[0]?.state || "Unknown";
 
@@ -2600,6 +2701,10 @@ async function refreshSlskd(payload?: any) {
         status,
         activeLinks: downloading, failedLinks: cancelledOrRejected,
         finishedLinks: completed, linkCount: fileItems.length,
+        _allCancelled: allCancelled,
+        _peerLimited: peerLimited,
+        _hardFailed: hardFailed,
+        _exceptions: exceptions,
         dest: "queue", username, folder: folderName, fullFilename: folderName,
         startTime: fileItems.reduce((earliest, f) => {
           if (!f.startTime) return earliest;
@@ -2660,8 +2765,9 @@ async function refreshSlskd(payload?: any) {
       }
     }
 
-    // Auto-remove groups where every file is cancelled or rejected
-    const visible = groups.filter((g) => g.status !== "Rejected");
+    // Auto-remove only groups where every file was cancelled by the user.
+    // Rejected/failed groups stay visible (danger) so they can be retried.
+    const visible = groups.filter((g) => !g._allCancelled);
     slskdTotals.value = visible.length > 0 ? { count: visible.reduce((s, g) => s + (g.linkCount || 0), 0) } : null;
     slskdFiles.value = visible;
   } catch {
@@ -2837,6 +2943,7 @@ async function doCardAction(row: any, action: string) {
   try {
     if (row._type === "amule") await doAmuleAction(action);
     else if (row._type === "torrent") await doTorrentAction(action);
+    else if (row._type === "slskd") await doSlskdAction(action === "retry" ? "retry" : "cancel");
     else await doPyloadAction(action);
   } finally {
     selectedItems.clear();

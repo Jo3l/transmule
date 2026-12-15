@@ -150,6 +150,7 @@
       "complete": "Completo",
       "waitingQueued": "In attesa / In coda",
       "verifying": "Verifica",
+      "failed": "Fallito",
       "rejected": "Rifiutato"
     },
     "sortOptions": {
@@ -346,7 +347,8 @@
       "fileName": "File",
       "noValidFiles": "Nessun file valido da annullare",
       "actionError": "Alcuni trasferimenti non possono essere elaborati",
-      "cancelledN": "{n} file annullati"
+      "cancelledN": "{n} file annullati",
+      "retriedN": "{n} file rimessi in coda"
     }
   },
   "search": {

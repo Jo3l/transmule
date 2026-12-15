@@ -20,6 +20,7 @@ import { useTransmissionClient } from "../utils/transmission-client";
 import { useSlskdClient } from "../utils/slskd-client";
 import { useAmuleClient } from "../utils/amule-client";
 import { runPostProcessTasks } from "../utils/planner-postprocess";
+import { isSlskdFailed, isSlskdSucceeded } from "../utils/slskd-state";
 
 const GUARD_KEY = "__transmule_planner_importer_started__";
 const INTERVAL_MS = 60_000;
@@ -200,7 +201,25 @@ async function checkCompleted(): Promise<void> {
           break;
         }
         case "slskd": {
-          done = await slskdDone(grab.release_title);
+          const status = await slskdTransferStatus(grab.release_title);
+          if (status.state === "failed") {
+            db.prepare(
+              "UPDATE planner_grab_queue SET state = 'failed', last_error = ? WHERE id = ?",
+            ).run(`slskd: ${status.detail}`, grab.id);
+            recordGrabLog({
+              subscription_id: grab.subscription_id,
+              episode_id: grab.episode_id ?? null,
+              movie_id: grab.movie_id ?? null,
+              grab_id: grab.id,
+              event: "download_failed",
+              message: `descarga slskd fallida: ${status.detail}`,
+            });
+            console.warn(
+              `[planner] grab #${grab.id} slskd transfer failed (${status.detail}); marked failed for retry`,
+            );
+            continue;
+          }
+          done = status.state === "succeeded";
           break;
         }
         case "amule": {
@@ -257,11 +276,18 @@ async function transmissionDone(infoHash?: string | null): Promise<boolean> {
   return t.percentDone >= 1 || t.status === 6 || t.status === 0;
 }
 
-async function slskdDone(filename?: string | null): Promise<boolean> {
-  if (!filename) return false;
+async function slskdTransferStatus(
+  filename?: string | null,
+): Promise<{ state: "succeeded" | "failed" | "pending"; detail?: string }> {
+  if (!filename) return { state: "pending" };
   const client = useSlskdClient();
   const transfers = await client.getTransfers("download");
-  return transfers.some((tr) => tr.filename === filename && tr.state === "Completed");
+  const matches = transfers.filter((tr) => tr.filename === filename);
+  if (matches.some((tr) => isSlskdSucceeded(tr.state))) return { state: "succeeded" };
+  // Un registro activo/nuevo manda sobre un fallo antiguo del mismo archivo.
+  if (matches.some((tr) => !isSlskdFailed(tr.state))) return { state: "pending" };
+  if (matches.length) return { state: "failed", detail: matches[0].state };
+  return { state: "pending" };
 }
 
 async function amuleDone(hash?: string | null): Promise<boolean> {
